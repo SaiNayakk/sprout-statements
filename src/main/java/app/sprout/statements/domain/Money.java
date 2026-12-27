@@ -25,6 +25,11 @@ public final class Money {
         return Math.addExact(Math.multiplyExact(Long.parseLong(rupees.substring(0, dot)), 100L), Long.parseLong(fraction));
     }
 
+    /** Like {@link #paise}, for amounts another service reports that can be a loss: {@code "-3.50"} is -350. */
+    public static long signedPaise(String rupees) {
+        return rupees != null && rupees.startsWith("-") ? -paise(rupees.substring(1)) : paise(rupees);
+    }
+
     /** {@code "1500.00"} from paise. */
     public static String rupees(long paise) {
         String sign = paise < 0 ? "-" : "";

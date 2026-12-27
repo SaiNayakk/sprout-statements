@@ -163,7 +163,7 @@ public class Reports {
                 LocalDate d = LocalDate.parse(e.path("tradeDate").asText());
                 trades.add(new Trade(d, e.path("symbol").asText(), e.path("side").asText().equals("BUY"), e.path("product").asText().equals("MIS"),
                         e.path("quantity").asLong(), Money.paise(e.path("price").asText()),
-                        e.hasNonNull("realisedPnl") ? Money.paise(e.path("realisedPnl").asText()) : null));
+                        e.hasNonNull("realisedPnl") ? Money.signedPaise(e.path("realisedPnl").asText()) : null));
                 if (!d.isBefore(from)) {
                     charges += Money.paise(e.path("charges").path("total").asText());
                 }

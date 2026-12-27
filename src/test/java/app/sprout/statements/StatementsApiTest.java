@@ -151,6 +151,23 @@ class StatementsApiTest {
     }
 
     @Test
+    void anIntradayLossIsReportedAsALoss() throws Exception {
+        Map<String, Object> buy = execution("2026-10-05", "KOSHA", "BUY", "MIS", 10, "345.50", "0.00", null);
+        Map<String, Object> sell = execution("2026-10-05", "KOSHA", "SELL", "MIS", 10, "345.15", "0.00", "-3.50");
+        EXECUTIONS.addAll(List.of(buy, sell));
+        try {
+            JsonNode pnl = body(as("/v1/pnl?from=2026-10-05&to=2026-10-05").andExpect(status().isOk()).andExpect(MATCHES_CONTRACT));
+            assertThat(pnl.path("intraday").asText()).as("the other round trip made 100.00").isEqualTo("96.50");
+            JsonNode loss = pnl.path("lines").get(1);
+            assertThat(loss.path("pnl").asText()).isEqualTo("-3.50");
+            assertThat(loss.path("buyValue").asText()).isEqualTo("3455.00");
+            assertThat(loss.path("sellValue").asText()).isEqualTo("3451.50");
+        } finally {
+            EXECUTIONS.removeAll(List.of(buy, sell));
+        }
+    }
+
+    @Test
     void profitAndLossSplitsIntradayFromDeliveryAndShowsChargesBeside() throws Exception {
         JsonNode pnl = body(as("/v1/pnl?from=2026-04-01&to=2026-10-07").andExpect(status().isOk()).andExpect(MATCHES_CONTRACT));
         assertThat(pnl.path("intraday").asText()).isEqualTo("100.00");
