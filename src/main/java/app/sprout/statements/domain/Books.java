@@ -10,7 +10,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -24,6 +28,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class Books {
 
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     static final Duration DEADLINE = Duration.ofSeconds(5);
 
     private final StatementsProperties props;
@@ -59,8 +64,45 @@ public class Books {
                 + "&userId=" + userId)).header("X-Service-Key", props.serviceKey()).GET())).path("executions");
     }
 
-    /** A ledger account's statement from {@code from} (inclusive) to {@code to} (exclusive). */
-    public JsonNode ledgerStatement(String account, LocalDate from, LocalDate to) {
+    /** A ledger account's movements over a period, with the balances either side. */
+    public record Statement(String opening, String closing, List<JsonNode> lines) {}
+
+    /**
+     * A ledger account's statement from {@code from} (inclusive) to {@code to} (exclusive). The ledger answers with at
+     * most 1000 lines and says when there are more: then the last day it reached, which may be cut off partway, is
+     * asked for again from its start.
+     */
+    public Statement ledgerStatement(String account, LocalDate from, LocalDate to) {
+        List<JsonNode> lines = new ArrayList<>();
+        String opening = null;
+        for (LocalDate start = from; ; ) {
+            JsonNode page = ledgerPage(account, start, to);
+            if (opening == null) {
+                opening = page.path("openingBalance").asText();
+            }
+            if (page.path("complete").asBoolean(true)) {
+                page.path("lines").forEach(lines::add);
+                return new Statement(opening, page.path("closingBalance").asText(), lines);
+            }
+            JsonNode got = page.path("lines");
+            LocalDate last = got.isEmpty() ? start : day(got.get(got.size() - 1));
+            if (!last.isAfter(start)) {
+                throw unavailable();   // one day longer than a page: nowhere to continue from
+            }
+            for (JsonNode l : got) {
+                if (day(l).isBefore(last)) {
+                    lines.add(l);
+                }
+            }
+            start = last;
+        }
+    }
+
+    private static LocalDate day(JsonNode line) {
+        return Instant.parse(line.path("postedAt").asText()).atZone(IST).toLocalDate();
+    }
+
+    private JsonNode ledgerPage(String account, LocalDate from, LocalDate to) {
         return ok(send(HttpRequest.newBuilder(URI.create(props.ledger().url() + "/v1/accounts/" + URLEncoder.encode(account, StandardCharsets.UTF_8)
                 + "/statement?from=" + from + "&to=" + to)).GET()));
     }
