@@ -127,9 +127,9 @@ public class Reports {
     public Map<String, Object> fundsStatement(UUID user, LocalDate from, LocalDate to) {
         checkRange(from, to);
         books.account(user);
-        JsonNode st = books.ledgerStatement("customer:" + user + ":cash", from, to.plusDays(1));
+        Books.Statement st = books.ledgerStatement("customer:" + user + ":cash", from, to.plusDays(1));
         List<Map<String, Object>> lines = new ArrayList<>();
-        for (JsonNode l : st.path("lines")) {
+        for (JsonNode l : st.lines()) {
             Map<String, Object> line = new LinkedHashMap<>();
             line.put("at", l.path("postedAt").asText());
             line.put("description", l.path("description").asText());
@@ -141,8 +141,8 @@ public class Reports {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("from", from.toString());
         m.put("to", to.toString());
-        m.put("openingBalance", st.path("openingBalance").asText());
-        m.put("closingBalance", st.path("closingBalance").asText());
+        m.put("openingBalance", st.opening());
+        m.put("closingBalance", st.closing());
         m.put("lines", lines);
         return m;
     }

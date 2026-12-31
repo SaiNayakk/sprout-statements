@@ -50,6 +50,8 @@ class StatementsApiTest {
     static final UUID USER = UUID.fromString("5d1f2b8e-2a47-4c39-9e1b-7c0f6a2d4e90");
     static final List<Map<String, Object>> EXECUTIONS = new ArrayList<>();
     static final AtomicBoolean LEDGER_DOWN = new AtomicBoolean();
+    /** The ledger's answers by the date asked from, when a test needs more than the usual one. */
+    static final Map<String, Object> LEDGER_PAGES = new java.util.concurrent.ConcurrentHashMap<>();
     static final HttpServer BOOKS = books();
 
     @DynamicPropertySource
@@ -83,6 +85,7 @@ class StatementsApiTest {
     @BeforeEach
     void aCustomerWhoTraded() {
         LEDGER_DOWN.set(false);
+        LEDGER_PAGES.clear();
         EXECUTIONS.clear();
         EXECUTIONS.add(execution("2026-10-05", "HARBOR", "BUY", "CNC", 10, "1000.00", "5.94", null));
         EXECUTIONS.add(execution("2026-10-05", "KOSHA", "BUY", "MIS", 20, "300.00", "4.50", null));
@@ -137,6 +140,36 @@ class StatementsApiTest {
         assertThat(note.path("net").asText()).isEqualTo("-9916.64");
         as("/v1/contract-notes/2026-10-04").andExpect(status().isNotFound()).andExpect(MATCHES_CONTRACT)
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    static Map<String, Object> page(String opening, String closing, boolean complete, List<Map<String, Object>> lines) {
+        return Map.of("account", "customer:" + USER + ":cash", "from", "2026-10-05", "to", "2026-10-07", "openingBalance", opening,
+                "closingBalance", closing, "complete", complete, "lines", lines);
+    }
+
+    static Map<String, Object> credit(String at, String amount, String balance) {
+        return Map.of("entryId", UUID.randomUUID().toString(), "postedAt", at, "description", "Money added", "side", "CREDIT",
+                "amount", amount, "balanceAfter", balance);
+    }
+
+    @Test
+    void aStatementTheLedgerCutsShortIsReadToItsEnd() throws Exception {
+        var first = credit("2026-10-05T05:00:00Z", "1.00", "11.00");
+        // after midnight in India, still the 5th in UTC: the ledger's days are India's
+        var second = credit("2026-10-05T19:00:00Z", "2.00", "13.00");
+        var third = credit("2026-10-06T06:00:00Z", "4.00", "17.00");
+        LEDGER_PAGES.put("2026-10-05", page("10.00", "13.00", false, List.of(first, second)));
+        LEDGER_PAGES.put("2026-10-06", page("11.00", "17.00", true, List.of(second, third)));
+        JsonNode st = body(as("/v1/funds-statement?from=2026-10-05&to=2026-10-06").andExpect(status().isOk()).andExpect(MATCHES_CONTRACT));
+        assertThat(st.path("openingBalance").asText()).isEqualTo("10.00");
+        assertThat(st.path("closingBalance").asText()).isEqualTo("17.00");
+        assertThat(st.path("lines").findValuesAsText("balance")).as("each once, in order").containsExactly("11.00", "13.00", "17.00");
+    }
+
+    @Test
+    void aStatementThatCantBeReadToItsEndIsRefusedNotCutShort() throws Exception {
+        LEDGER_PAGES.put("2026-10-05", page("10.00", "11.00", false, List.of(credit("2026-10-05T05:00:00Z", "1.00", "11.00"))));
+        as("/v1/funds-statement?from=2026-10-05&to=2026-10-06").andExpect(status().isServiceUnavailable()).andExpect(MATCHES_CONTRACT);
     }
 
     @Test
@@ -226,6 +259,11 @@ class StatementsApiTest {
             s.createContext("/v1/accounts/", ex -> {
                 if (LEDGER_DOWN.get()) {
                     reply(ex, 503, Map.of());
+                    return;
+                }
+                if (!LEDGER_PAGES.isEmpty()) {
+                    String query = ex.getRequestURI().getQuery();
+                    reply(ex, 200, LEDGER_PAGES.get(query.substring("from=".length(), query.indexOf('&'))));
                     return;
                 }
                 reply(ex, 200, Map.of("account", "customer:" + USER + ":cash", "from", "2026-10-05", "to", "2026-10-07",
